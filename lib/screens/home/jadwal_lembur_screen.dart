@@ -25,6 +25,10 @@ class _JadwalLemburScreenState extends State<JadwalLemburScreen> {
   File? _fotoBukti;
   bool _isLoading = false;
 
+  bool get _hasExistingProof =>
+      (widget.existingAbsensi?.fileBukti?.trim().isNotEmpty ?? false) ||
+      (widget.existingAbsensi?.fileBuktiUrl?.trim().isNotEmpty ?? false);
+
   @override
   void initState() {
     super.initState();
@@ -82,6 +86,12 @@ class _JadwalLemburScreenState extends State<JadwalLemburScreen> {
     if (_selectedDate == null || _keteranganController.text.trim().isEmpty) {
       return;
     }
+    if (_fotoBukti == null && !_hasExistingProof) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Foto bukti wajib diunggah.')),
+      );
+      return;
+    }
 
     setState(() {
       _isLoading = true;
@@ -107,7 +117,7 @@ class _JadwalLemburScreenState extends State<JadwalLemburScreen> {
         result = await provider.submitLemburTerjadwal(
           tanggalLembur: tglStr,
           keterangan: _keteranganController.text.trim(),
-          fotoBukti: _fotoBukti,
+          fotoBukti: _fotoBukti!,
         );
       }
 
@@ -180,7 +190,8 @@ class _JadwalLemburScreenState extends State<JadwalLemburScreen> {
   @override
   Widget build(BuildContext context) {
     final bool canSubmit = _selectedDate != null &&
-        _keteranganController.text.trim().isNotEmpty;
+        _keteranganController.text.trim().isNotEmpty &&
+        (_fotoBukti != null || _hasExistingProof);
 
     return Scaffold(
       backgroundColor: AppColors.kBackgroundColor,
@@ -344,7 +355,7 @@ class _JadwalLemburScreenState extends State<JadwalLemburScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Bukti Dokumen (Opsional)',
+                  const Text('Bukti Dokumen (Wajib)',
                       style: TextStyle(
                           fontFamily: 'Poppins',
                           fontSize: 16,
@@ -375,13 +386,17 @@ class _JadwalLemburScreenState extends State<JadwalLemburScreen> {
                                 Icon(Icons.upload_file,
                                     size: 40, color: Colors.grey.shade400),
                                 const SizedBox(height: 12),
-                                Text('Upload Bukti Dokumen (Opsional)',
+                                Text(
+                                    widget.resubmitId != null &&
+                                            _hasExistingProof
+                                        ? 'Bukti lama akan digunakan'
+                                        : 'Upload Bukti Dokumen (Wajib)',
                                     style: TextStyle(
                                         fontFamily: 'Poppins',
                                         fontWeight: FontWeight.w600,
                                         color: Colors.grey.shade500)),
                                 const SizedBox(height: 4),
-                                Text('JPG, PNG, atau PDF • Maks 2MB',
+                                Text('JPG atau PNG • Maks 2MB',
                                     style: TextStyle(
                                         fontFamily: 'Poppins',
                                         fontSize: 12,

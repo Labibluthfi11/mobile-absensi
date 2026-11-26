@@ -29,7 +29,15 @@ void main() {
 
     test('uploads the same photo when a face is detected', () async {
       final detector = _FakeFaceDetectionService(
-        faces: const [Rect.fromLTWH(10, 20, 100, 120)],
+        faces: const [
+          DetectedFace(
+            boundingBox: Rect.fromLTWH(10, 20, 100, 120),
+            hasLeftEye: true,
+            hasRightEye: true,
+            hasNose: true,
+            hasMouth: true,
+          ),
+        ],
       );
       File? uploadedPhoto;
 
@@ -159,12 +167,12 @@ void main() {
 class _FakeFaceDetectionService implements FaceDetectionService {
   _FakeFaceDetectionService({this.faces = const [], this.error});
 
-  final List<Rect> faces;
+  final List<DetectedFace> faces;
   final Object? error;
   bool closed = false;
 
   @override
-  Future<List<Rect>> detectFaces(File image) async {
+  Future<List<DetectedFace>> detectFaces(File image) async {
     if (error != null) throw error!;
     return faces;
   }

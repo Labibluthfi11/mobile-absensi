@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:absensi_app/api/api.service.dart';
 import 'package:absensi_app/models/absensi_model.dart';
 import 'package:absensi_app/models/historical_attendance_request.dart';
+import 'package:absensi_app/models/missing_checkout.dart';
+import 'package:absensi_app/services/attendance_flow_policy.dart';
 import 'package:absensi_app/services/image_compress_service.dart';
 import 'package:absensi_app/services/face_detection_service.dart';
 import 'package:universal_io/io.dart';
@@ -12,6 +14,8 @@ class AbsensiProvider with ChangeNotifier {
   final FaceDetectionService Function() _faceDetectionServiceFactory;
 
   List<Absensi> _myAbsensiList = [];
+  List<MissingCheckout> _missingCheckouts = [];
+  String? _missingCheckoutsError;
   Absensi? _currentDayAbsensi;
   bool _isLoading = false;
   String? _errorMessage;
@@ -28,6 +32,8 @@ class AbsensiProvider with ChangeNotifier {
 
   // Getters
   List<Absensi> get myAbsensiList => _myAbsensiList;
+  List<MissingCheckout> get missingCheckouts => _missingCheckouts;
+  String? get missingCheckoutsError => _missingCheckoutsError;
   Absensi? get currentDayAbsensi => _currentDayAbsensi;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
@@ -132,6 +138,158 @@ class AbsensiProvider with ChangeNotifier {
       return result;
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  Future<void> fetchMissingCheckouts() async {
+    _missingCheckoutsError = null;
+    try {
+      final previous = {for (final item in _missingCheckouts) item.id: item};
+      final fetched = await _apiService.getMissingCheckouts();
+      _missingCheckouts = fetched.map((item) {
+        final oldItem = previous[item.id];
+        if (item.correctionStatus == null &&
+            oldItem?.isCorrectionPending == true) {
+          return item.copyWith(
+            correctionStatus: oldItem!.correctionStatus,
+            correctionAdminNote: oldItem.correctionAdminNote,
+          );
+        }
+        return item;
+      }).toList();
+    } catch (e) {
+      _missingCheckoutsError = 'Gagal mengambil kasus absen pulang: $e';
+      debugPrint(_missingCheckoutsError);
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> submitCheckoutCorrection({
+    required int absensiId,
+    required CheckoutCorrectionType jenisKoreksi,
+    required String jamPulang,
+    required String keterangan,
+    required File fileBukti,
+  }) async {
+    final checkout = _missingCheckouts.where((item) => item.id == absensiId);
+    if (checkout.isEmpty || !checkout.first.canSubmitCorrection) {
+      return {
+        'success': false,
+        'message': 'Koreksi tidak dapat dikirim untuk kasus ini.',
+      };
+    }
+    final validation = validateCheckoutCorrection(
+      time: jamPulang,
+      description: keterangan,
+      hasProof: true,
+    );
+    if (validation != null) {
+      return {'success': false, 'message': validation};
+    }
+
+    final result = await _apiService.submitCheckoutCorrection(
+      absensiId: absensiId,
+      jenisKoreksi: jenisKoreksi.value,
+      jamPulang: jamPulang,
+      keterangan: keterangan.trim(),
+      fileBukti: fileBukti,
+    );
+    if (result['success'] == true) {
+      _missingCheckouts = _missingCheckouts
+          .map(
+            (item) => item.id == absensiId
+                ? item.copyWith(correctionStatus: 'pending')
+                : item,
+          )
+          .toList();
+      notifyListeners();
+      await fetchMissingCheckouts();
+      await fetchHistoryAbsensi(silent: true);
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> submitHalfDayLeave({
+    required String jamPulangRencana,
+    required String keterangan,
+    required File fileBukti,
+  }) async {
+    if (!canSubmitHalfDay(hasCheckedInToday: _currentDayAbsensi != null)) {
+      return {
+        'success': false,
+        'message':
+            'Absen masuk hari ini terlebih dahulu untuk mengajukan izin.',
+      };
+    }
+    if (!isValid24HourTime(jamPulangRencana) || keterangan.trim().length < 5) {
+      return {
+        'success': false,
+        'message': 'Jam pulang atau keterangan belum memenuhi validasi.',
+      };
+    }
+
+    setIsLoading(true);
+    try {
+      final result = await _apiService.submitHalfDayLeave(
+        jamPulangRencana: jamPulangRencana,
+        keterangan: keterangan.trim(),
+        fileBukti: fileBukti,
+      );
+      if (result['success'] == true) {
+        await fetchHistoryAbsensi(silent: true);
+      }
+      return result;
+    } finally {
+      setIsLoading(false);
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> resubmitHalfDayLeave({
+    required Absensi absensi,
+    required String jamPulangRencana,
+    required String keterangan,
+    File? fileBukti,
+  }) async {
+    if (!canResubmitHalfDay(absensi)) {
+      return {
+        'success': false,
+        'message':
+            'Hanya pengajuan setengah hari yang ditolak dapat diajukan ulang.',
+      };
+    }
+    if (!isValid24HourTime(jamPulangRencana) || keterangan.trim().length < 5) {
+      return {
+        'success': false,
+        'message': 'Jam pulang atau keterangan belum memenuhi validasi.',
+      };
+    }
+    final hasExistingProof =
+        (absensi.fileBukti?.trim().isNotEmpty ?? false) ||
+        (absensi.fileBuktiUrl?.trim().isNotEmpty ?? false);
+    if (fileBukti == null && !hasExistingProof) {
+      return {
+        'success': false,
+        'message': 'Unggah foto bukti sebelum mengajukan ulang.',
+      };
+    }
+
+    setIsLoading(true);
+    try {
+      final result = await _apiService.resubmitHalfDayLeave(
+        absensiId: absensi.id,
+        jamPulangRencana: jamPulangRencana,
+        keterangan: keterangan.trim(),
+        fileBukti: fileBukti,
+      );
+      if (result['success'] == true) {
+        await fetchHistoryAbsensi(silent: true);
+      }
+      return result;
+    } finally {
+      setIsLoading(false);
+      notifyListeners();
     }
   }
 
@@ -620,7 +778,7 @@ class AbsensiProvider with ChangeNotifier {
   Future<Map<String, dynamic>> submitLemburTerjadwal({
     required String tanggalLembur,
     required String keterangan,
-    File? fotoBukti,
+    required File fotoBukti,
   }) async {
     setIsLoading(true);
     try {
@@ -635,6 +793,45 @@ class AbsensiProvider with ChangeNotifier {
       return result;
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
+    } finally {
+      setIsLoading(false);
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> submitLemburLampau({
+    required String tanggal,
+    required String jamMulai,
+    required String jamSelesai,
+    required bool istirahat,
+    required String keterangan,
+    String? goals,
+    required File fotoBukti,
+  }) async {
+    setIsLoading(true);
+    try {
+      final result = await _apiService.submitLemburLampau(
+        tanggal: tanggal,
+        jamMulai: jamMulai,
+        jamSelesai: jamSelesai,
+        istirahat: istirahat,
+        keterangan: keterangan,
+        goals: goals,
+        fotoBukti: fotoBukti,
+        onProgress: (sent, total) {
+          _uploadProgress = total == 0 ? 0 : sent / total;
+          notifyListeners();
+        },
+      );
+      if (result['success'] == true) {
+        await fetchHistoryAbsensi();
+      } else {
+        _errorMessage = result['message']?.toString();
+      }
+      return result;
+    } catch (error) {
+      _errorMessage = 'Gagal mengirim pengajuan lembur lampau: $error';
+      return {'success': false, 'message': _errorMessage};
     } finally {
       setIsLoading(false);
       notifyListeners();

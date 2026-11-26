@@ -23,11 +23,15 @@ import 'start_izin_screen.dart';
 import 'end_izin_screen.dart';
 import 'half_day_leave_screen.dart';
 import 'historical_attendance_request_screen.dart';
+import 'past_overtime_request_screen.dart';
 import '../../providers/absensi_provider.dart';
 import '../../providers/izin_keluar_provider.dart';
 import '../../services/notification_service.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import '../../services/update_service.dart';
+import '../../models/missing_checkout.dart';
+import 'missing_checkout_correction_dialog.dart';
+import 'salary_slip_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -135,6 +139,7 @@ class _HomeContentState extends State<HomeContent> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadUnreadCount();
       _refreshData();
+      _loadMissingCheckoutsAndPrompt();
       if (widget.checkForUpdates) {
         UpdateService.checkForUpdate(context);
       }
@@ -158,6 +163,292 @@ class _HomeContentState extends State<HomeContent> {
       await authProvider.refreshProfile(); 
       _loadUnreadCount(); 
     } catch (e) {}
+  }
+
+  Future<void> _refreshHomeData() async {
+    await _refreshData();
+    await Provider.of<AbsensiProvider>(
+      context,
+      listen: false,
+    ).fetchMissingCheckouts();
+  }
+
+  Future<void> _loadMissingCheckoutsAndPrompt() async {
+    final provider = Provider.of<AbsensiProvider>(context, listen: false);
+    await provider.fetchMissingCheckouts();
+    if (!mounted) return;
+    for (final checkout in provider.missingCheckouts) {
+      if (checkout.isAttendanceApproved &&
+          (checkout.correctionStatus == null ||
+              checkout.correctionStatus!.trim().isEmpty)) {
+        await _showCheckoutCorrection(checkout);
+        if (!mounted) return;
+      }
+    }
+  }
+
+  Future<void> _showCheckoutCorrection(MissingCheckout checkout) async {
+    final submitted = await showMissingCheckoutCorrection(context, checkout);
+    if (submitted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Koreksi checkout menunggu approval.')),
+      );
+    }
+  }
+
+  Widget _buildMissingCheckoutPanel(AbsensiProvider provider) {
+    if (provider.missingCheckouts.isEmpty &&
+        provider.missingCheckoutsError == null) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.kPrimaryColor.withOpacity(0.1)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.kPrimaryDarker.withOpacity(0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(17, 16, 17, 15),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [AppColors.kPrimaryColor, AppColors.kPrimaryDarker],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(23)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.more_time_rounded, color: Colors.white),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Absen pulang terlewat',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontFamily: 'Poppins',
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Periksa status dan lengkapi koreksi',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontFamily: 'Poppins',
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${provider.missingCheckouts.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'Poppins',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (provider.missingCheckoutsError != null)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                provider.missingCheckoutsError!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          if (provider.missingCheckouts.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(13, 7, 13, 13),
+              child: Column(
+                children: provider.missingCheckouts
+                    .map(_buildMissingCheckoutItem)
+                    .toList(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMissingCheckoutItem(MissingCheckout checkout) {
+    final date = DateTime.tryParse(checkout.checkInAt)?.toLocal();
+    final dateText = date == null ? checkout.checkInAt : _formatDate(date);
+    final status = checkout.isAttendancePending
+        ? 'Menunggu approval'
+        : checkout.isCorrectionPending
+        ? 'Menunggu approval'
+        : checkout.isCorrectionRejected
+        ? 'Koreksi ditolak'
+        : checkout.isAttendanceApproved
+        ? 'Belum ada catatan pulang'
+        : 'Status: ${checkout.statusApproval ?? '-'}';
+    final statusColor = checkout.isCorrectionRejected
+        ? AppColors.kErrorColor
+        : checkout.isCorrectionPending || checkout.isAttendancePending
+        ? AppColors.kWarningColor
+        : AppColors.kPrimaryColor;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 9),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: AppColors.kBackgroundColor.withOpacity(0.72),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.black.withOpacity(0.035)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 39,
+                height: 39,
+                decoration: BoxDecoration(
+                  color: statusColor.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  checkout.isCorrectionRejected
+                      ? Icons.refresh_rounded
+                      : checkout.isCorrectionPending ||
+                            checkout.isAttendancePending
+                      ? Icons.hourglass_top_rounded
+                      : Icons.event_busy_rounded,
+                  color: statusColor,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      dateText,
+                      style: const TextStyle(
+                        color: AppColors.kTextPrimary,
+                        fontFamily: 'Poppins',
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: statusColor.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        status,
+                        style: TextStyle(
+                          color: statusColor,
+                          fontFamily: 'Poppins',
+                          fontWeight: FontWeight.w600,
+                          fontSize: 9,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (checkout.isCorrectionRejected &&
+              checkout.correctionAdminNote?.trim().isNotEmpty == true) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.kErrorColor.withOpacity(0.06),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                checkout.correctionAdminNote!,
+                style: const TextStyle(
+                  color: AppColors.kTextMuted,
+                  fontSize: 10,
+                  height: 1.4,
+                  fontFamily: 'Poppins',
+                ),
+              ),
+            ),
+          ],
+          if (checkout.canSubmitCorrection) ...[
+            const SizedBox(height: 11),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => _showCheckoutCorrection(checkout),
+                icon: Icon(
+                  checkout.isCorrectionRejected
+                      ? Icons.edit_note_rounded
+                      : Icons.add_task_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  checkout.isCorrectionRejected
+                      ? 'Perbaiki & ajukan lagi'
+                      : 'Lengkapi catatan pulang',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.kPrimaryColor,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  minimumSize: const Size.fromHeight(42),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   @override
@@ -195,7 +486,7 @@ class _HomeContentState extends State<HomeContent> {
     final userName = user?.name ?? 'Pengguna';
 
     return RefreshIndicator(
-      onRefresh: _refreshData,
+      onRefresh: _refreshHomeData,
       color: AppColors.kPrimaryColor,
       backgroundColor: Colors.white,
       child: CustomScrollView(
@@ -241,6 +532,8 @@ class _HomeContentState extends State<HomeContent> {
                     ],
                   ),
                   const SizedBox(height: 16),
+
+                  _buildMissingCheckoutPanel(absensiProvider),
                   
                   // Tombol Izin Keluar (Hanya jika Sedang Hadir)
                   if (absensiProvider.currentDayAbsensi != null && 
@@ -286,17 +579,60 @@ class _HomeContentState extends State<HomeContent> {
                         color: AppColors.kSuccessColor,
                         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AbsensiMasukScreen())),
                       ),
+                      if (absensiProvider.currentDayAbsensi != null)
+                        _buildQuickAction(
+                          icon: Icons.timer_rounded,
+                          label: 'Izin\n1/2 Hari',
+                          color: AppColors.kSuccessColor,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const HalfDayLeaveScreen(),
+                            ),
+                          ),
+                        ),
                       _buildQuickAction(
                         icon: Icons.logout_rounded,
                         label: 'Pulang',
                         color: AppColors.kErrorColor,
                         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AbsensiPulangScreen(lembur: false))),
                       ),
+                      if (const {'freelance', 'borongan'}.contains(
+                        user?.employmentType.trim().toLowerCase(),
+                      ))
+                        _buildQuickAction(
+                          icon: Icons.receipt_long_rounded,
+                          label: 'Slip Gaji',
+                          color: AppColors.kPrimaryColor,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => const SalarySlipListScreen(),
+                            ),
+                          ),
+                        ),
                       _buildQuickAction(
                         icon: Icons.more_time_rounded,
                         label: 'Lembur',
                         color: AppColors.kLemburColor,
                         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AbsensiLemburScreen())),
+                      ),
+                      _buildQuickAction(
+                        icon: Icons.history_toggle_off_rounded,
+                        label: 'Lembur\nLampau',
+                        color: AppColors.kOrangeColor,
+                        onTap: () async {
+                          final submitted = await Navigator.push<bool>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const PastOvertimeRequestScreen(),
+                            ),
+                          );
+                          if (submitted == true && mounted) {
+                            _refreshHomeData();
+                          }
+                        },
                       ),
                       if (user?.employmentType?.toLowerCase() != 'organik')
                         _buildQuickAction(
@@ -329,13 +665,6 @@ class _HomeContentState extends State<HomeContent> {
                         color: AppColors.kOrangeColor,
                         onTap: () => Navigator.push(context,
                           MaterialPageRoute(builder: (_) => const JadwalLemburScreen())),
-                      ),
-                      _buildQuickAction(
-                        icon: Icons.timer_rounded,
-                        label: 'Izin\n1/2 Hari',
-                        color: AppColors.kSuccessColor,
-                        onTap: () => Navigator.push(context,
-                          MaterialPageRoute(builder: (_) => const HalfDayLeaveScreen())),
                       ),
                     ],
                   ),

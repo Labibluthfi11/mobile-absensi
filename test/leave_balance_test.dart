@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:absensi_app/api/api.service.dart';
 import 'package:absensi_app/models/absensi_model.dart';
+import 'package:absensi_app/models/missing_checkout.dart';
 import 'package:absensi_app/models/user_model.dart';
 import 'package:absensi_app/providers/absensi_provider.dart';
 import 'package:absensi_app/providers/auth_provider.dart';
@@ -236,6 +237,9 @@ class _ProfileStubApiService extends ApiService {
   }) async {
     return [];
   }
+
+  @override
+  Future<List<MissingCheckout>> getMissingCheckouts() async => [];
 
   @override
   Future<int> fetchUnreadCount() async => 0;

@@ -9,8 +9,8 @@ import '../../providers/absensi_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/rejected_notice_widget.dart';
 import '../../models/absensi_model.dart';
-import 'package:dio/dio.dart';
 import '../../services/image_compress_service.dart';
+import '../../services/attendance_flow_policy.dart';
 import 'package:absensi_app/core/app_colors.dart';
 import 'package:absensi_app/widgets/custom_success_dialog.dart';
 
@@ -35,6 +35,12 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
   late final AnimationController _fadeController;
   late final Animation<double> _fadeAnim;
 
+  DateTime get _displayDate {
+    final existingDate =
+        widget.existingAbsensi?.checkInAt ?? widget.existingAbsensi?.createdAt;
+    return DateTime.tryParse(existingDate ?? '')?.toLocal() ?? _tanggal;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -47,11 +53,13 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
 
     if (widget.existingAbsensi != null) {
       _catatanController.text = widget.existingAbsensi!.keterangan ?? '';
-      if (widget.existingAbsensi!.checkOutAt != null) {
-        final time = DateTime.tryParse(widget.existingAbsensi!.checkOutAt!);
-        if (time != null) {
-          _jamPulang = TimeOfDay(hour: time.hour, minute: time.minute);
-        }
+      final plannedTime = widget.existingAbsensi!.jamPulangRencana;
+      if (plannedTime != null && isValid24HourTime(plannedTime)) {
+        final parts = plannedTime.split(':');
+        _jamPulang = TimeOfDay(
+          hour: int.parse(parts[0]),
+          minute: int.parse(parts[1]),
+        );
       }
     }
   }
@@ -90,48 +98,70 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
   }
 
   Future<void> _submit() async {
-    if (_jamPulang == null || _catatanController.text.isEmpty) {
-      _showSnack('Lengkapi data jam dan keterangan!', isError: true);
+    final provider = Provider.of<AbsensiProvider>(context, listen: false);
+    if (widget.resubmitId == null &&
+        !canSubmitHalfDay(
+          hasCheckedInToday: provider.currentDayAbsensi != null,
+        )) {
+      _showSnack('Absen masuk hari ini terlebih dahulu.', isError: true);
       return;
     }
-    if (widget.resubmitId == null && _pickedFile == null) {
-      _showSnack('Unggah bukti terlebih dahulu!', isError: true);
+    if (_jamPulang == null ||
+        !isValid24HourTime(
+          '${_jamPulang!.hour.toString().padLeft(2, '0')}:${_jamPulang!.minute.toString().padLeft(2, '0')}',
+        ) ||
+        _catatanController.text.trim().length < 5) {
+      _showSnack('Pilih jam pulang dan isi keterangan minimal 5 karakter.', isError: true);
+      return;
+    }
+    if (widget.resubmitId != null &&
+        (widget.existingAbsensi == null ||
+            !canResubmitHalfDay(widget.existingAbsensi!))) {
+      _showSnack('Pengajuan ini tidak dapat diajukan ulang.', isError: true);
+      return;
+    }
+    final hasExistingProof =
+        (widget.existingAbsensi?.fileBukti?.trim().isNotEmpty ?? false) ||
+        (widget.existingAbsensi?.fileBuktiUrl?.trim().isNotEmpty ?? false);
+    if (_pickedFile == null &&
+        (widget.resubmitId == null || !hasExistingProof)) {
+      _showSnack('Unggah foto bukti sebelum mengirim.', isError: true);
       return;
     }
 
     setState(() => _isSubmitting = true);
 
-    final provider = Provider.of<AbsensiProvider>(context, listen: false);
     Map<String, dynamic> result;
 
     if (widget.resubmitId != null) {
-      result = await provider.resubmitAnySubmission(
-        absensiId: widget.resubmitId!,
-        data: {
-          'keterangan': _catatanController.text,
-          'tipe': 'izin',
-          'catatan_panggilan': 'izin_pulang_cepat',
-          'jam_pulang_rencana': '${_jamPulang!.hour.toString().padLeft(2, '0')}:${_jamPulang!.minute.toString().padLeft(2, '0')}',
-          if (_pickedFile != null) 'file_bukti': await MultipartFile.fromFile(_pickedFile!.path),
-        }
+      result = await provider.resubmitHalfDayLeave(
+        absensi: widget.existingAbsensi!,
+        jamPulangRencana:
+            '${_jamPulang!.hour.toString().padLeft(2, '0')}:${_jamPulang!.minute.toString().padLeft(2, '0')}',
+        keterangan: _catatanController.text,
+        fileBukti: _pickedFile,
       );
     } else {
-      result = await provider.absenIzin(
+      result = await provider.submitHalfDayLeave(
         fileBukti: _pickedFile!,
-        catatan: _catatanController.text,
-        catatanPanggilan: 'izin_pulang_cepat',
-        startDate: _tanggal,
-        endDate: _tanggal,
         jamPulangRencana: '${_jamPulang!.hour.toString().padLeft(2, '0')}:${_jamPulang!.minute.toString().padLeft(2, '0')}',
+        keterangan: _catatanController.text,
       );
     }
 
+    if (!mounted) return;
     setState(() => _isSubmitting = false);
 
     if (result['success'] == true) {
       _showSuccessPopup();
     } else {
-      _showSnack(result['message'] ?? 'Gagal', isError: true);
+      _showSnack(
+        backendFlowErrorMessage(
+          result,
+          fallback: 'Pengajuan gagal dikirim.',
+        ),
+        isError: true,
+      );
     }
   }
 
@@ -163,7 +193,7 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
       barrierDismissible: false,
       builder: (context) => CustomSuccessDialog(
         title: 'Berhasil!',
-        message: 'Pengajuan izin setengah hari berhasil dikirim.',
+        message: 'Menunggu approval.',
         onOk: () {
           Navigator.pop(context); // Tutup dialog
           Navigator.pop(context); // Kembali ke Home
@@ -235,10 +265,12 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
                     const SizedBox(height: 8),
                     if (widget.existingAbsensi != null && widget.existingAbsensi!.isRejected)
                       RejectedNoticeWidget(note: widget.existingAbsensi!.catatanAdmin ?? 'Tidak ada catatan.'),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
                       child: Text(
-                        'Isi detail pengajuan izin pulang cepat kamu di bawah ini.',
+                        widget.resubmitId == null
+                            ? 'Isi detail pengajuan izin pulang cepat kamu di bawah ini.'
+                            : 'Perbaiki jam pulang dan keterangan pengajuan izin pulang cepat.',
                         style: TextStyle(
                           fontFamily: 'Poppins',
                           color: Colors.white,
@@ -254,7 +286,7 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
                         children: [
                           _buildInfoField(
                             'Tanggal',
-                            DateFormat('dd MMM yyyy').format(_tanggal),
+                            DateFormat('dd MMM yyyy').format(_displayDate),
                             Icons.calendar_today_rounded,
                           ),
                           const SizedBox(height: 14),
@@ -277,11 +309,27 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
                     _buildTextArea(),
 
                     const SizedBox(height: 20),
-                    _sectionLabel('Bukti Pendukung'),
+                    _sectionLabel(
+                      widget.resubmitId == null
+                          ? 'Bukti Pendukung (Wajib)'
+                          : 'Bukti Pendukung (Opsional)',
+                    ),
                     const SizedBox(height: 8),
                     _buildUploadCard(),
 
                     const SizedBox(height: 32),
+                    if (widget.resubmitId == null &&
+                        Provider.of<AbsensiProvider>(
+                              context,
+                            ).currentDayAbsensi ==
+                            null)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 16),
+                        child: Text(
+                          'Absen masuk hari ini terlebih dahulu untuk mengajukan izin.',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
                     _buildSubmitButton(),
                   ],
                 ),
@@ -416,7 +464,11 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    hasImage ? 'Bukti Terpilih' : 'Unggah Bukti',
+                    hasImage
+                        ? 'Bukti Terpilih'
+                        : widget.resubmitId != null
+                            ? 'Gunakan bukti sebelumnya atau unggah pengganti'
+                            : 'Unggah Bukti',
                     style: const TextStyle(
                       fontFamily: 'Poppins',
                       fontWeight: FontWeight.w600,
@@ -426,7 +478,11 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    hasImage ? 'Tap untuk ganti foto' : 'Foto/screenshot pendukung izin',
+                    hasImage
+                        ? 'Tap untuk ganti foto'
+                        : widget.resubmitId != null
+                            ? 'Bukti lama tetap digunakan jika tidak diganti'
+                            : 'Foto/screenshot pendukung izin',
                     style: TextStyle(
                       fontFamily: 'Poppins',
                       fontSize: 12,
@@ -473,27 +529,34 @@ class _HalfDayLeaveScreenState extends State<HalfDayLeaveScreen>
             elevation: 0,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           ),
-          onPressed: _isSubmitting ? null : _submit,
+          onPressed: _isSubmitting ||
+                  (widget.resubmitId == null &&
+                      Provider.of<AbsensiProvider>(
+                            context,
+                          ).currentDayAbsensi ==
+                          null)
+              ? null
+              : _submit,
           child: _isSubmitting
               ? const SizedBox(
                   width: 24,
                   height: 24,
                   child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.6),
                 )
-              : const Row(
+              : Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      'Kirim Pengajuan',
-                      style: TextStyle(
+                      widget.resubmitId == null ? 'Kirim Pengajuan' : 'Ajukan ulang',
+                      style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
                         fontFamily: 'Poppins',
                         fontSize: 16,
                       ),
                     ),
-                    SizedBox(width: 8),
-                    Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.send_rounded, color: Colors.white, size: 18),
                   ],
                 ),
         ),

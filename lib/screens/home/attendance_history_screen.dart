@@ -6,6 +6,10 @@ import 'package:absensi_app/screens/home/absensi_telat_form_screen.dart';
 import 'package:absensi_app/providers/auth_provider.dart';
 import 'package:intl/intl.dart';
 import 'package:absensi_app/core/app_colors.dart';
+import 'half_day_leave_screen.dart';
+import '../../services/attendance_flow_policy.dart';
+import '../../services/attendance_history_policy.dart';
+import '../../widgets/salary_info_card.dart';
 
 class AttendanceHistoryScreen extends StatefulWidget {
   const AttendanceHistoryScreen({super.key});
@@ -112,15 +116,11 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
   }
 
   bool _isAttendanceApprovalComplete(Absensi absensi) {
+    if (!hasAttendanceApprovalRequest(absensi)) return true;
+
     final approval = absensi.statusApproval?.toLowerCase().trim();
     if (const {'approved', 'disetujui'}.contains(approval)) return true;
-
-    final type = absensi.tipe?.toLowerCase().trim();
-    final isHistoricalRequest = const {
-      'lupa_keduanya',
-      'pengajuan_lampau',
-    }.contains(type);
-    return !isHistoricalRequest && (approval == null || approval.isEmpty);
+    return false;
   }
 
   List<Absensi> get _filteredList {
@@ -599,35 +599,28 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     final bool isLeaveRecord =
         status.toLowerCase() == 'sakit' || status.toLowerCase() == 'izin';
     final approval = statusApproval?.toLowerCase().trim();
-    final bool isHistoricalAbsenceRequest = const {
-      'lupa_keduanya',
-      'pengajuan_lampau',
-    }.contains(absensi.tipe?.toLowerCase().trim());
-    final bool needsApprovalDisplay =
-        isLeaveRecord ||
-        absensi.tipe == 'lembur' ||
-        absensi.tipe == 'telat' ||
-        isHistoricalAbsenceRequest ||
-        (approval != null && approval.isNotEmpty);
+    final bool needsApprovalDisplay = hasAttendanceApprovalRequest(absensi);
+    final bool isOvertimeApproval =
+        absensi.tipe?.toLowerCase().contains('lembur') == true ||
+        absensi.submissionType?.toLowerCase().contains('lembur') == true;
 
     String displayedStatusText = status.toUpperCase();
     Color displayedStatusColor = statusColor;
 
     if (needsApprovalDisplay) {
       final String approvalStatus = approval ?? 'pending';
-      if ([
-        'pending',
-        'menunggu',
-        'waiting',
-        'in_review',
-        'diproses',
-      ].contains(approvalStatus)) {
-        displayedStatusText = 'DI PROSES';
+      if (isApprovalWorkflowPending(approvalStatus)) {
+        displayedStatusText =
+            absensi.submissionType?.toLowerCase().trim() ==
+                    'izin_pulang_cepat' ||
+                isOvertimeApproval
+            ? 'MENUNGGU APPROVAL'
+            : 'DI PROSES';
         displayedStatusColor = const Color(0xFFF59E0B);
-      } else if (['approved', 'disetujui'].contains(approvalStatus)) {
+      } else if (isApprovalWorkflowApproved(approvalStatus)) {
         displayedStatusText = 'DISETUJUI';
         displayedStatusColor = const Color(0xFF10B981);
-      } else if (['rejected', 'ditolak'].contains(approvalStatus)) {
+      } else if (isApprovalWorkflowRejected(approvalStatus)) {
         displayedStatusText = 'DITOLAK';
         displayedStatusColor = const Color(0xFFEF4444);
       }
@@ -738,6 +731,27 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                     jamMasuk,
                     AppColors.kPrimaryColor,
                   ),
+                  if (canResubmitHalfDay(absensi)) ...[
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => HalfDayLeaveScreen(
+                                resubmitId: absensi.id,
+                                existingAbsensi: absensi,
+                              ),
+                            ),
+                          );
+                          if (mounted) _refreshData();
+                        },
+                        child: const Text('Ajukan ulang'),
+                      ),
+                    ),
+                  ],
                 ] else ...[
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -761,6 +775,13 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                       ),
                     ],
                   ),
+                ],
+
+                if (absensi.payrollSnapshot != null ||
+                    absensi.lemburStart != null ||
+                    absensi.lemburEnd != null) ...[
+                  const SizedBox(height: 18),
+                  _buildPayrollDetails(absensi, userType),
                 ],
 
                 // Warning / Action (Telat)
@@ -833,10 +854,22 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                   ),
                 ],
 
+                if (userType != 'organik' &&
+                    (absensi.baseSalary != null ||
+                        absensi.overtimeSalary != null ||
+                        absensi.latePenalty != null ||
+                        absensi.finalSalary != null ||
+                        absensi.formattedBaseSalary != null ||
+                        absensi.formattedOvertimeSalary != null ||
+                        absensi.formattedLatePenalty != null ||
+                        absensi.formattedFinalSalary != null)) ...[
+                  const SizedBox(height: 18),
+                  SalaryInfoCard(absensi: absensi),
+                ],
+
                 // Workflow Validation
                 if (needsApprovalDisplay &&
-                    absensi.workflowStatus != null &&
-                    absensi.workflowStatus!.isNotEmpty) ...[
+                    hasDisplayableApprovalWorkflow(absensi.workflowStatus)) ...[
                   const SizedBox(height: 20),
                   const Divider(
                     height: 1,
@@ -864,6 +897,203 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     );
   }
 
+  Widget _buildPayrollDetails(Absensi absensi, String userType) {
+    final snapshot = absensi.payrollSnapshot;
+    final shift = snapshot?.shift;
+    final payScheme = snapshot?.payScheme;
+    final hasOvertime =
+        absensi.lemburStart != null ||
+        absensi.lemburEnd != null ||
+        absensi.lemburKeterangan != null;
+    final hasShift =
+        shift != null &&
+        (shift.name != null ||
+            shift.startsAt != null ||
+            shift.endsAt != null ||
+            shift.breakStartsAt != null ||
+            shift.breakEndsAt != null);
+    final hasPayScheme =
+        userType != 'organik' &&
+        payScheme != null &&
+        (payScheme.name != null || payScheme.dailySalary != null);
+
+    if (!hasShift && !hasPayScheme && !hasOvertime) {
+      return const SizedBox.shrink();
+    }
+
+    String shiftHours() {
+      if (shift == null) return '';
+      final start = shift.startsAt;
+      final end = shift.endsAt;
+      if (start == null && end == null) return '';
+      final endText = end == null
+          ? ''
+          : '${end}${shift.crossesMidnight == true ? ' (hari berikutnya)' : ''}';
+      if (start == null) return endText;
+      if (end == null) return start;
+      return '$start – $endText';
+    }
+
+    final breakStart = shift?.breakStartsAt;
+    final breakEnd = shift?.breakEndsAt;
+    final breakHours = breakStart != null && breakEnd != null
+        ? '$breakStart – $breakEnd'
+        : breakStart ?? breakEnd;
+    final overtimeHours =
+        absensi.lemburStart != null && absensi.lemburEnd != null
+        ? '${absensi.lemburStart} – ${absensi.lemburEnd}'
+        : absensi.lemburStart ?? absensi.lemburEnd;
+    final dailySalary = payScheme?.dailySalary;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'SHIFT, UPAH & LEMBUR',
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              color: Color(0xFF64748B),
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+            ),
+          ),
+          if (hasShift) ...[
+            const SizedBox(height: 9),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.schedule_rounded,
+                  size: 18,
+                  color: AppColors.kPrimaryColor,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (shift.name?.isNotEmpty == true)
+                        Text(
+                          shift.name!,
+                          style: const TextStyle(
+                            fontFamily: 'Poppins',
+                            color: Color(0xFF1F2937),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      if (shiftHours().isNotEmpty)
+                        Text(
+                          shiftHours(),
+                          style: const TextStyle(
+                            color: Color(0xFF4B5563),
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (breakHours != null)
+                        Text(
+                          'Istirahat $breakHours',
+                          style: const TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 11,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (hasPayScheme) ...[
+            const SizedBox(height: 9),
+            Row(
+              children: [
+                const Icon(
+                  Icons.payments_outlined,
+                  size: 18,
+                  color: Color(0xFF059669),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    [
+                      if (payScheme.name?.isNotEmpty == true) payScheme.name!,
+                      if (dailySalary != null)
+                        NumberFormat.currency(
+                          locale: 'id_ID',
+                          symbol: 'Rp ',
+                          decimalDigits: 0,
+                        ).format(dailySalary),
+                    ].join(' · '),
+                    style: const TextStyle(
+                      color: Color(0xFF374151),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (hasOvertime) ...[
+            const SizedBox(height: 9),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.more_time_rounded,
+                  size: 18,
+                  color: Color(0xFFD97706),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Lembur',
+                        style: TextStyle(
+                          color: Color(0xFF374151),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (overtimeHours != null)
+                        Text(
+                          overtimeHours,
+                          style: const TextStyle(
+                            color: Color(0xFF4B5563),
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (absensi.lemburKeterangan?.isNotEmpty == true)
+                        Text(
+                          absensi.lemburKeterangan!,
+                          style: const TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 11,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildWorkflowWidget(Map<String, dynamic> workflow) {
     if (workflow.isEmpty) return const SizedBox.shrink();
 
@@ -880,9 +1110,12 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
 
     final Map<String, String> latestStatus = {};
     workflow.forEach((key, value) {
-      latestStatus[key.split('.').first.toLowerCase()] = (value ?? '')
-          .toString()
-          .toLowerCase();
+      final status = (value ?? '').toString().toLowerCase().trim();
+      if (isApprovalWorkflowPending(status) ||
+          isApprovalWorkflowApproved(status) ||
+          isApprovalWorkflowRejected(status)) {
+        latestStatus[key.split('.').first.toLowerCase()] = status;
+      }
     });
 
     final order = ['supervisor', 'manager', 'hrga'];
@@ -899,11 +1132,11 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
         IconData icon = Icons.schedule_rounded;
         String text = 'Menunggu';
 
-        if (status.contains('approve') || status.contains('disetujui')) {
+        if (isApprovalWorkflowApproved(status)) {
           color = const Color(0xFF10B981);
           icon = Icons.check_circle_rounded;
           text = 'Disetujui';
-        } else if (status.contains('reject') || status.contains('ditolak')) {
+        } else if (isApprovalWorkflowRejected(status)) {
           color = const Color(0xFFEF4444);
           icon = Icons.cancel_rounded;
           text = 'Ditolak';

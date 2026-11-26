@@ -10,6 +10,7 @@ import '../models/notification_model.dart';
 import '../providers/absensi_provider.dart';
 import '../screens/home/absensi_pulang_screen.dart';
 import '../screens/home/absensi_sakit_form_screen.dart';
+import '../screens/home/salary_slip_screen.dart';
 
 class NotificationsPage extends StatefulWidget {
   final ApiService apiService;
@@ -56,12 +57,39 @@ class _NotificationsPageState extends State<NotificationsPage>
   }
 
   void _navigateToTargetPage(NotificationModel notif) {
-    final type = notif.type.toLowerCase() ?? '';
+    final type = notif.type.trim().toLowerCase();
     final targetId = notif.targetId;
+    final targetPage = notif.targetPage?.trim().toLowerCase();
 
     print('🔍 Debug Navigation:');
     print('   - Type: $type');
     print('   - Target ID: $targetId');
+
+    if (type == 'salary_slip' || targetPage == 'salary_slips') {
+      if (notif.hasInvalidTargetId || (targetId != null && targetId <= 0)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('ID slip gaji dari notifikasi tidak valid.'),
+            backgroundColor: Colors.red.shade600,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+        return;
+      }
+
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => targetId == null
+              ? const SalarySlipListScreen()
+              : SalarySlipDetailScreen(slipId: targetId),
+        ),
+      );
+      return;
+    }
 
     // Cari data absensi di provider berdasarkan ID secara aman
     final provider = Provider.of<AbsensiProvider>(context, listen: false);

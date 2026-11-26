@@ -38,7 +38,7 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
   File? _previewFile;
   late final FaceDetectionService? _faceDetectionService;
   String _faceDetectionGuide =
-      'Pastikan satu wajah terlihat jelas di area kamera sebelum mengambil foto.';
+      'Pastikan kedua mata, hidung, dan mulut terlihat di dalam area kamera.';
 
   // Untuk animasi tap-to-focus
   Offset? _focusPoint;
@@ -55,12 +55,12 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
     _faceDetectionService = widget.requireFaceDetection
         ? widget.faceDetectionService ?? MlKitFaceDetectionService()
         : null;
-    
+
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat(reverse: true);
-    
+
     _pulseAnimation = Tween<double>(begin: 1.0, end: 1.05).animate(
       CurvedAnimation(parent: _animController, curve: Curves.easeInOut),
     );
@@ -175,7 +175,7 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
     if (_controller == null || !_isInitialized) return;
 
     double dx = details.localPosition.dx / constraints.maxWidth;
-    
+
     final offset = Offset(
       dx,
       details.localPosition.dy / constraints.maxHeight,
@@ -230,10 +230,10 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
               setState(() {
                 _isTakingPicture = false;
                 _faceDetectionGuide =
-                    'Wajah belum terdeteksi. Hadap kamera, posisikan wajah di area, dan pastikan pencahayaan cukup.';
+                    'Pastikan wajah terlihat utuh: kedua mata, hidung, dan mulut harus tampak jelas.';
               });
               _showSnackbar(
-                'Wajah belum terdeteksi dengan jelas. Silakan atur posisi dan ambil ulang.',
+                'Wajah belum terlihat utuh. Posisikan seluruh wajah di kamera, lalu ambil ulang.',
                 isError: true,
               );
             }
@@ -396,9 +396,9 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
             icon: Icons.close_rounded,
             onTap: () => Navigator.of(context).pop(),
           ),
-          
+
           const SizedBox(width: 50),
-          
+
           _buildGlassIconButton(
             icon: _flashMode == FlashMode.off ? Icons.flash_off_rounded : Icons.flash_on_rounded,
             iconColor: _flashMode == FlashMode.torch ? Colors.amberAccent : Colors.white,
@@ -518,14 +518,14 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
                       ? const Padding(
                           padding: EdgeInsets.all(6.0),
                           child: CircularProgressIndicator(color: AppColors.kPrimaryCustom, strokeWidth: 3),
-                      )
+                        )
                       : null,
                 ),
               ),
             ),
           ),
 
-          const SizedBox(width: 56, height: 56), 
+          const SizedBox(width: 56, height: 56),
         ],
       ),
     );
@@ -573,7 +573,7 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
                         style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                       ),
                     ),
-                    const SizedBox(width: 48), 
+                    const SizedBox(width: 48),
                   ],
                 ),
               ),
@@ -584,8 +584,12 @@ class _CustomCameraScreenState extends State<CustomCameraScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Text(
-                      'Pastikan wajah terlihat jelas dan tidak blur',
-                      style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
+                      'Pastikan kedua mata, hidung, dan mulut terlihat jelas dan tidak blur',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                     const SizedBox(height: 28),
                     Row(
@@ -709,8 +713,8 @@ class FocusBracketPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
-    final double len = 35.0; 
-    
+    final double len = 35.0;
+
     // Top-left
     canvas.drawPath(
       Path()
