@@ -1406,6 +1406,28 @@ class ApiService {
   // SECTION IZIN KELUAR
   // =========================================================================
 
+  Future<Map<String, dynamic>> getActiveIzinKeluar() async {
+    try {
+      final response = await _dio.get('izin-keluar/active');
+      final data = response.data;
+      if (response.statusCode == 200 &&
+          data is Map<String, dynamic> &&
+          data['data'] is Map<String, dynamic> &&
+          data['data']['active'] is bool) {
+        return {'success': true, 'data': data['data']['active']};
+      }
+
+      return {
+        'success': false,
+        'message': 'Format status izin keluar dari server tidak valid.',
+      };
+    } on DioException catch (e) {
+      return _handleDioError(e, 'Gagal memeriksa izin keluar aktif');
+    } catch (e) {
+      return {'success': false, 'message': e.toString()};
+    }
+  }
+
   Future<Map<String, dynamic>> startIzinKeluar({
     required String tipeIzin,
     String? tipeDurasi,

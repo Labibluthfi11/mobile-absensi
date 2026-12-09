@@ -359,8 +359,8 @@ class Absensi {
       hasApprovalRequest: hasApprovalRequest,
       approval: approval,
       statusApproval:
-          approval?['status']?.toString() ??
-          json['status_approval']?.toString(),
+          json['status_approval']?.toString() ??
+          approval?['status']?.toString(),
       catatanAdmin:
           approval?['admin_note']?.toString() ??
           json['catatan_admin']?.toString(),

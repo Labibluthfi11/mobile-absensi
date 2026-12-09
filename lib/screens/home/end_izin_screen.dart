@@ -69,7 +69,9 @@ class _EndIzinScreenState extends State<EndIzinScreen> {
       }
 
       if (res['success'] == true) {
-        if (widget.resubmitId == null) provider.ubahStatusIzinBerjalan(false);
+        if (widget.resubmitId == null) {
+          await provider.ubahStatusIzinBerjalan(false);
+        }
         
         if (res['is_pelanggaran'] == true) {
            _tampilkanDialogPelanggaran();

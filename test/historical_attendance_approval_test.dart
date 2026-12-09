@@ -73,6 +73,29 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('shows a pending checkout as closed without final salary', (
+    tester,
+  ) async {
+    final absensi = Absensi.fromJson({
+      'id': 51,
+      'user_id': 7,
+      'status': 'hadir',
+      'status_approval': 'pending',
+      'check_in_at': '2026-10-10T08:00:00',
+      'check_out_at': '2026-10-10T10:30:00',
+      'final_salary': 150000,
+      'formatted_final_salary': 'Rp 150.000',
+    });
+
+    await _pumpHistory(tester, [absensi]);
+
+    expect(absensi.checkOutAt, isNotNull);
+    expect(find.text('MENUNGGU APPROVAL'), findsOneWidget);
+    expect(find.text('Rp 150.000'), findsNothing);
+    expect(find.text('Gaji Bersih'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('shows historical attendance approved after admin approval', (
     tester,
   ) async {

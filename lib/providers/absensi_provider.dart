@@ -87,7 +87,7 @@ class AbsensiProvider with ChangeNotifier {
 
     // 🔥 FIX: Jika dipanggil tanpa parameter (misal saat refresh awal),
     // pastikan month & year masuk agar server tidak log URL kosongan.
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
     int? effectiveMonth = month;
     int? effectiveYear = year;
 
@@ -294,13 +294,11 @@ class AbsensiProvider with ChangeNotifier {
   }
 
   Future<void> fetchCurrentDayAbsensi() async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
     try {
       _currentDayAbsensi = _myAbsensiList.firstWhere(
         (absensi) {
-          final absensiDate = absensi.checkInAt != null
-              ? DateTime.parse(absensi.checkInAt!).toLocal()
-              : null;
+          final absensiDate = attendanceDateInJakarta(absensi.checkInAt);
           if (absensiDate == null) return false;
           return absensiDate.year == now.year &&
               absensiDate.month == now.month &&
@@ -445,6 +443,13 @@ class AbsensiProvider with ChangeNotifier {
     File? fileBukti,
     bool isMocked = false,
   }) async {
+    if (!canSubmitCheckout(_currentDayAbsensi)) {
+      return {
+        'success': false,
+        'message': 'Absen pulang sudah tercatat.',
+      };
+    }
+
     _uploadProgress = 0;
     setIsLoading(true);
     Map<String, dynamic> result;
@@ -499,7 +504,7 @@ class AbsensiProvider with ChangeNotifier {
 
       if (result['success'] == true) {
         setIsLoading(false); // Tutup loading SEGERA
-        fetchHistoryAbsensi(silent: true); // Refresh background secara silent
+        await fetchHistoryAbsensi(silent: true);
       } else {
         _errorMessage = result['message'] ?? 'Absen pulang gagal.';
         setIsLoading(false);

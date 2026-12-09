@@ -24,6 +24,11 @@ bool hasAttendanceApprovalRequest(Absensi absensi) {
   return const {'lupa_keduanya', 'pengajuan_lampau'}.contains(type);
 }
 
+bool isPendingCheckoutApproval(Absensi absensi) =>
+    absensi.checkOutAt?.trim().isNotEmpty == true &&
+    absensi.submissionType?.toLowerCase().trim() != 'pengajuan_lampau' &&
+    isApprovalWorkflowPending(absensi.statusApproval ?? '');
+
 bool isApprovalWorkflowPending(String status) =>
     _pendingApprovalStatuses.contains(status.toLowerCase().trim());
 

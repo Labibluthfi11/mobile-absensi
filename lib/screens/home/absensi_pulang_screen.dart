@@ -11,9 +11,11 @@ import 'package:universal_io/io.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import '../../providers/absensi_provider.dart';
+import '../../models/absensi_model.dart';
 import 'package:intl/intl.dart';
 import '../../services/security_service.dart';
 import '../../services/attendance_submission_error.dart';
+import '../../services/attendance_flow_policy.dart';
 
 // ======================================================================
 // MODERN LOADING
@@ -256,6 +258,10 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
     );
 
     if (absensiProvider.isLoading) return;
+    if (!canSubmitCheckout(absensiProvider.currentDayAbsensi)) {
+      _showSnackBar('Absen pulang sudah tercatat.', isSuccess: false);
+      return;
+    }
 
     // Premium Haptic Feedback
     HapticFeedback.mediumImpact();
@@ -297,15 +303,28 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
       );
 
       if (result['success'] == true && mounted) {
-        _showSuccessDialog();
+        final responseData = result['data'];
+        final approvalStatus = responseData is Absensi
+            ? responseData.statusApproval
+            : responseData is Map
+            ? responseData['status_approval']?.toString()
+            : null;
+        _showSuccessDialog(
+          isPending: approvalStatus?.toLowerCase().trim() == 'pending',
+          message: checkoutSuccessMessage(
+            statusApproval: approvalStatus,
+            responseMessage: result['message']?.toString(),
+          ),
+        );
       } else {
         // Cek apakah ini error jaringan "bapuk"
         if (result['isNetworkError'] == true && mounted) {
           _showBapukDialog(result['message']);
         } else if (mounted) {
           int? statusCode = result['statusCode'];
-          String? errorType = result['data'] != null
-              ? result['data']['error_type']
+          final responseData = result['data'];
+          final errorType = responseData is Map
+              ? responseData['error_type']?.toString()
               : null;
 
           absensiProvider.setErrorMessage(
@@ -318,11 +337,6 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
             _showSnackBar(
               result['message'] ??
                   'Pemeriksaan wajah sedang tidak tersedia. Silakan coba lagi beberapa saat.',
-              isSuccess: false,
-            );
-          } else if (statusCode == 403) {
-            _showSnackBar(
-              'Absen Pulang Ditolak! Anda melanggar aturan jam keluar perusahaan hari ini.',
               isSuccess: false,
             );
           } else if (statusCode == 400 && errorType == 'unfinished_izin') {
@@ -438,7 +452,7 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
     );
   }
 
-  void _showSuccessDialog() {
+  void _showSuccessDialog({required bool isPending, required String message}) {
     bool showButton = false;
     showDialog(
       context: context,
@@ -484,8 +498,8 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
-                    const Text(
-                      'Kerja Bagus Hari Ini! ✨',
+                    Text(
+                      isPending ? 'Absen Pulang Tercatat' : 'Kerja Bagus Hari Ini! ✨',
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 22,
@@ -496,7 +510,7 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'kamu capee ga kerjanya? kalo capee jangan di pendem sendiri yaa.. ceritain aja ke pasangan masing masing atau orang tua atau hts kalian wkwk.',
+                      message,
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         color: Colors.grey.shade700,
@@ -505,17 +519,19 @@ class _AbsensiPulangScreenState extends State<AbsensiPulangScreen> {
                       ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'kalian kalo ga ada tempat cerita bisa berbagi cerita ke kami, kami siap menjadi pendengar yang baik.',
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        color: Colors.grey.shade500,
-                        fontSize: 13,
-                        fontStyle: FontStyle.italic,
+                    if (!isPending) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'kalian kalo ga ada tempat cerita bisa berbagi cerita ke kami, kami siap menjadi pendengar yang baik.',
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          color: Colors.grey.shade500,
+                          fontSize: 13,
+                          fontStyle: FontStyle.italic,
+                        ),
+                        textAlign: TextAlign.center,
                       ),
-                      textAlign: TextAlign.center,
-                    ),
+                    ],
                     const SizedBox(height: 32),
                     AnimatedOpacity(
                       duration: const Duration(milliseconds: 500),

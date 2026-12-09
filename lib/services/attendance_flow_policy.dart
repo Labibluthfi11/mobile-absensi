@@ -1,5 +1,46 @@
 import '../models/absensi_model.dart';
 
+DateTime? attendanceDateInJakarta(String? checkInAt) {
+  if (checkInAt == null || checkInAt.trim().isEmpty) return null;
+
+  final parsed = DateTime.tryParse(checkInAt);
+  if (parsed == null) return null;
+
+  final hasTimezone = RegExp(
+    r'(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$',
+  ).hasMatch(checkInAt);
+  final jakartaTime = hasTimezone
+      ? parsed.toUtc().add(const Duration(hours: 7))
+      : parsed;
+  return DateTime.utc(jakartaTime.year, jakartaTime.month, jakartaTime.day);
+}
+
+bool isWeekendAttendance(String? checkInAt) {
+  final date = attendanceDateInJakarta(checkInAt);
+  return date != null &&
+      (date.weekday == DateTime.saturday || date.weekday == DateTime.sunday);
+}
+
+bool hasAlreadyCheckedOut(Absensi? absensi) =>
+    absensi?.checkOutAt?.trim().isNotEmpty == true;
+
+bool canSubmitCheckout(Absensi? absensi) => !hasAlreadyCheckedOut(absensi);
+
+String checkoutSuccessMessage({
+  required String? statusApproval,
+  String? responseMessage,
+}) {
+  final message = responseMessage?.trim();
+  final hasResponseMessage = message != null && message.isNotEmpty;
+  if (statusApproval?.toLowerCase().trim() == 'pending') {
+    return [
+      if (hasResponseMessage) message,
+      'Absen pulang sudah tercatat dan menunggu persetujuan atasan.',
+    ].join('\n');
+  }
+  return hasResponseMessage ? message : 'Absen pulang berhasil dicatat.';
+}
+
 bool isValid24HourTime(String value) =>
     RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(value);
 

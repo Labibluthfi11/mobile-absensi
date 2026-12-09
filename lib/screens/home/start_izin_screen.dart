@@ -50,7 +50,7 @@ class _StartIzinScreenState extends State<StartIzinScreen> {
       );
 
       if (res['statusCode'] == 200 || res['statusCode'] == 201) {
-        provider.ubahStatusIzinBerjalan(true);
+        await provider.ubahStatusIzinBerjalan(true);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Izin keluar berhasil diajukan!'), backgroundColor: AppColors.kSuccessColor));
         Navigator.pop(context);
       } else if (res['statusCode'] == 403) {

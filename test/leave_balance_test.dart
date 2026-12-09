@@ -242,5 +242,10 @@ class _ProfileStubApiService extends ApiService {
   Future<List<MissingCheckout>> getMissingCheckouts() async => [];
 
   @override
+  Future<Map<String, dynamic>> getActiveIzinKeluar() async {
+    return {'success': true, 'data': false};
+  }
+
+  @override
   Future<int> fetchUnreadCount() async => 0;
 }

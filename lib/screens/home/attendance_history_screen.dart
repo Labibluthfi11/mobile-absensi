@@ -599,7 +599,9 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     final bool isLeaveRecord =
         status.toLowerCase() == 'sakit' || status.toLowerCase() == 'izin';
     final approval = statusApproval?.toLowerCase().trim();
-    final bool needsApprovalDisplay = hasAttendanceApprovalRequest(absensi);
+    final bool pendingCheckoutApproval = isPendingCheckoutApproval(absensi);
+    final bool needsApprovalDisplay =
+        hasAttendanceApprovalRequest(absensi) || pendingCheckoutApproval;
     final bool isOvertimeApproval =
         absensi.tipe?.toLowerCase().contains('lembur') == true ||
         absensi.submissionType?.toLowerCase().contains('lembur') == true;
@@ -611,7 +613,8 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
       final String approvalStatus = approval ?? 'pending';
       if (isApprovalWorkflowPending(approvalStatus)) {
         displayedStatusText =
-            absensi.submissionType?.toLowerCase().trim() ==
+            pendingCheckoutApproval ||
+                absensi.submissionType?.toLowerCase().trim() ==
                     'izin_pulang_cepat' ||
                 isOvertimeApproval
             ? 'MENUNGGU APPROVAL'
@@ -777,9 +780,10 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                   ),
                 ],
 
-                if (absensi.payrollSnapshot != null ||
-                    absensi.lemburStart != null ||
-                    absensi.lemburEnd != null) ...[
+                if (!pendingCheckoutApproval &&
+                    (absensi.payrollSnapshot != null ||
+                        absensi.lemburStart != null ||
+                        absensi.lemburEnd != null)) ...[
                   const SizedBox(height: 18),
                   _buildPayrollDetails(absensi, userType),
                 ],
@@ -854,7 +858,8 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                   ),
                 ],
 
-                if (userType != 'organik' &&
+                if (!pendingCheckoutApproval &&
+                    userType != 'organik' &&
                     (absensi.baseSalary != null ||
                         absensi.overtimeSalary != null ||
                         absensi.latePenalty != null ||

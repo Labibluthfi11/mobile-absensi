@@ -32,6 +32,7 @@ import '../../services/update_service.dart';
 import '../../models/missing_checkout.dart';
 import 'missing_checkout_correction_dialog.dart';
 import 'salary_slip_screen.dart';
+import '../../services/attendance_flow_policy.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -137,6 +138,7 @@ class _HomeContentState extends State<HomeContent> {
     _timeString = _formatTime(DateTime.now());
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) => _getTime());
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadIzinKeluarStatus();
       _loadUnreadCount();
       _refreshData();
       _loadMissingCheckoutsAndPrompt();
@@ -144,6 +146,27 @@ class _HomeContentState extends State<HomeContent> {
         UpdateService.checkForUpdate(context);
       }
     });
+  }
+
+  Future<void> _loadIzinKeluarStatus() async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    await authProvider.initializationFuture;
+    if (!mounted) return;
+
+    final izinProvider = Provider.of<IzinKeluarProvider>(
+      context,
+      listen: false,
+    );
+    await izinProvider.loadStatusForUser(authProvider.user?.id);
+    if (mounted && izinProvider.statusLoadError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Status izin keluar belum tersinkron: ${izinProvider.statusLoadError}',
+          ),
+        ),
+      );
+    }
   }
 
   void _loadUnreadCount() {
@@ -536,7 +559,8 @@ class _HomeContentState extends State<HomeContent> {
                   _buildMissingCheckoutPanel(absensiProvider),
                   
                   // Tombol Izin Keluar (Hanya jika Sedang Hadir)
-                  if (absensiProvider.currentDayAbsensi != null && 
+                  if (izinProvider.isInitialized &&
+                      absensiProvider.currentDayAbsensi != null &&
                       (absensiProvider.currentDayAbsensi!.status.toLowerCase() == 'hadir' || absensiProvider.currentDayAbsensi!.status.toLowerCase() == 'terlambat') &&
                       absensiProvider.currentDayAbsensi!.checkOutAt == null)
                     Container(
@@ -591,12 +615,15 @@ class _HomeContentState extends State<HomeContent> {
                             ),
                           ),
                         ),
-                      _buildQuickAction(
-                        icon: Icons.logout_rounded,
-                        label: 'Pulang',
-                        color: AppColors.kErrorColor,
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AbsensiPulangScreen(lembur: false))),
-                      ),
+                      if (canSubmitCheckout(
+                        absensiProvider.currentDayAbsensi,
+                      ))
+                        _buildQuickAction(
+                          icon: Icons.logout_rounded,
+                          label: 'Pulang',
+                          color: AppColors.kErrorColor,
+                          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AbsensiPulangScreen(lembur: false))),
+                        ),
                       if (const {'freelance', 'borongan'}.contains(
                         user?.employmentType.trim().toLowerCase(),
                       ))

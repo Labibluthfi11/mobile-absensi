@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:absensi_app/api/api.service.dart';
+import 'package:absensi_app/models/absensi_model.dart';
 import 'package:absensi_app/services/face_detection_service.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -159,6 +160,48 @@ void main() {
         ];
         expect(fieldNames, isNot(contains('has_face')));
         expect(fieldNames, isNot(contains('face_embedding')));
+        expect(fieldNames, isNot(contains('is_weekend')));
+      },
+    );
+
+    test(
+      'parses pending checkout approval with its recorded checkout time',
+      () async {
+        adapter.responseBody =
+            '{"message":"Checkout tercatat.","data":{"id":51,"user_id":7,"status":"hadir","status_approval":"pending","check_in_at":"2026-10-10T08:00:00","check_out_at":"2026-10-10T10:30:00"}}';
+        final api = ApiService(dio: dio, storage: _TestSecureStorage());
+
+        final result = await api.absenPulang(
+          foto: photo,
+          lat: -6.2,
+          lng: 106.8,
+        );
+        final attendance = result['data'] as Absensi;
+
+        expect(result['success'], isTrue);
+        expect(result['message'], 'Checkout tercatat.');
+        expect(attendance.statusApproval, 'pending');
+        expect(attendance.checkOutAt, '2026-10-10T10:30:00');
+      },
+    );
+
+    test(
+      'returns a weekday checkout rejection message from the backend',
+      () async {
+        adapter.statusCode = 403;
+        adapter.responseBody =
+            '{"message":"Belum memenuhi batas waktu pulang."}';
+        final api = ApiService(dio: dio, storage: _TestSecureStorage());
+
+        final result = await api.absenPulang(
+          foto: photo,
+          lat: -6.2,
+          lng: 106.8,
+        );
+
+        expect(result['success'], isFalse);
+        expect(result['statusCode'], 403);
+        expect(result['message'], 'Belum memenuhi batas waktu pulang.');
       },
     );
   });
@@ -198,6 +241,8 @@ class _TestSecureStorage extends FlutterSecureStorage {
 
 class _CaptureAdapter implements HttpClientAdapter {
   RequestOptions? request;
+  int statusCode = 200;
+  String responseBody = '{"data":null}';
 
   @override
   Future<ResponseBody> fetch(
@@ -208,8 +253,8 @@ class _CaptureAdapter implements HttpClientAdapter {
     request = options;
     await requestStream?.drain<void>();
     return ResponseBody.fromString(
-      '{"data":null}',
-      200,
+      responseBody,
+      statusCode,
       headers: {
         'content-type': ['application/json'],
       },
